@@ -467,6 +467,9 @@ struct Dashboard: View {
                     }
                 }
                 Section("清理工具") {
+                    NavigationLink { StorageOverviewScreen() } label: {
+                        Label("容量健檢 · 大型影片排行", systemImage: "externaldrive")
+                    }
                     NavigationLink { PhotoScreen(model: ScanCenter.shared.videos) } label: {
                         Label("影片 · 重複影片掃描", systemImage: "video")
                     }
