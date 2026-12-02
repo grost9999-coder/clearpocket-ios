@@ -1,75 +1,12 @@
 workflows:
-  ios-workflow:
-    name: iOS Build
-    instance_type: mac_mini_m2
-    max_build_duration: 30
-    integrations:
-      app_store_connect: Codemagic-ClearPocket
-    environment:
-      xcode: latest
-      node: 20
-      cocoapods: default
-      ios_signing:
-        distribution_type: app_store
-        bundle_identifier: com.grost9999.clearpocket
-    scripts:
-      - name: Install dependencies
-        script: |
-          set -e
-          cd "$CM_BUILD_DIR"
-          node -v
-          npm -v
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
-      - name: 新增並同步 iOS
-        script: |
-          set -e
-          cd "$CM_BUILD_DIR"
-          if [ ! -f package.json ]; then
-            echo "no package.json, skip Capacitor sync"
-            exit 0
-          fi
-          if [ ! -d ios ]; then
-            npx --yes --package @capacitor/cli@latest cap add ios
-          else
-            echo "ios folder already exists, skip add"
-          fi
-          npx --yes --package @capacitor/cli@latest cap sync ios
-      - name: Install pods
-        script: |
-          set -e
-          cd "$CM_BUILD_DIR/ios/App"
-          pod install
-      - name: Configure signing
-        script: |
-          set -e
-          cd "$CM_BUILD_DIR/ios/App"
-          xcode-project use-profiles
-      - name: Build signed IPA
-        script: |
-          set -e
-          cd "$CM_BUILD_DIR/ios/App"
-          xcode-project build-ipa \
-            --project App.xcodeproj \
-            --scheme App
-    artifacts:
-      - ios/App/build/ios/ipa/*.ipa
-      - /tmp/xcodebuild_logs/*.log
-    publishing:
-      app_store_connect:
-        auth: integration
-        submit_to_testflight: false
-        submit_to_app_store: false
-
   ios-build-check:
     name: ClearPocket TestFlight
     instance_type: mac_mini_m2
     max_build_duration: 30
+
     integrations:
       app_store_connect: Codemagic-ClearPocket
+
     environment:
       xcode: latest
       node: 20
@@ -77,52 +14,201 @@ workflows:
       ios_signing:
         distribution_type: app_store
         bundle_identifier: com.grost9999.clearpocket
+
     scripts:
-      - name: Install dependencies
+      - name: Patch Swift type-check and foregroundStyle
         script: |
           set -e
           cd "$CM_BUILD_DIR"
-          node -v
-          npm -v
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
-      - name: 新增並同步 iOS
+          python3 <<'PY'
+          import pathlib
+          import re
+          sources = pathlib.Path("ClearPocket/Sources")
+          if not sources.exists():
+              sources = pathlib.Path("Sources")
+          # Fix 1: LargestVideoRow
+          row_content = r"""import SwiftUI
+          import Foundation
+          struct LargestVideoRow: View {
+              let index: Int
+              let bytes: Int64
+              var body: some View {
+                  let rankText: String = "第 \(index + 1) 大影片"
+                  let sizeText: String = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+                  VStack(alignment: .leading, spacing: 5) {
+                      Text(rankText)
+                          .font(.headline)
+                          .foregroundStyle(.primary)
+                      Text(sizeText)
+                          .font(.subheadline)
+                          .foregroundStyle(.secondary)
+                  }
+              }
+          }
+          """
+          pattern_row = re.compile(r'VStack\(alignment: \.leading, spacing: 5\)\s*\{.*?\.foregroundStyle\(\.secondary\)\s*\}', re.DOTALL)
+          row_path = sources / "LargestVideoRow.swift"
+          if not row_path.exists():
+              row_path.write_text(row_content, encoding="utf-8")
+              print("Created LargestVideoRow.swift")
+          for path in sorted(sources.glob("*.swift")):
+              if path.name == "LargestVideoRow.swift":
+                  continue
+              text = path.read_text(encoding="utf-8")
+              if "LargestVideoRow(index:" in text:
+                  continue
+              if "大影片" not in text:
+                  continue
+              def repl_row(m):
+                  block = m.group(0)
+                  mm = re.search(r'(\w+)\.bytes', block)
+                  var = mm.group(1) if mm else "item"
+                  return f"LargestVideoRow(index: index, bytes: Int64({var}.bytes))"
+              new_text, n = pattern_row.subn(repl_row, text)
+              if n > 0:
+                  path.write_text(new_text, encoding="utf-8")
+                  print(f"Patched LargestVideoRow in {path.name}: {n}")
+          # Fix 2: foregroundStyle ternary, Hierarchical vs Color
+          hier = r"secondary|primary|tertiary|quaternary"
+          col = r"teal|red|blue|green|orange|pink|purple|yellow|brown|cyan|mint|indigo|black|white|gray|grey"
+          pat1 = re.compile(r"\.foregroundStyle\(\s*([^\?]+?)\s*\?\s*\.(" + hier + r")\s*:\s*\.(" + col + r")\s*\)")
+          pat2 = re.compile(r"\.foregroundStyle\(\s*([^\?]+?)\s*\?\s*\.(" + col + r")\s*:\s*\.(" + hier + r")\s*\)")
+          total = 0
+          for path in sorted(sources.glob("*.swift")):
+              text = path.read_text(encoding="utf-8")
+              orig = text
+              def repl1(m):
+                  return f".foregroundStyle({m.group(1).strip()} ? Color.{m.group(2)} : Color.{m.group(3)})"
+              def repl2(m):
+                  return f".foregroundStyle({m.group(1).strip()} ? Color.{m.group(2)} : Color.{m.group(3)})"
+              text, n1 = pat1.subn(repl1, text)
+              text, n2 = pat2.subn(repl2, text)
+              if text != orig:
+                  path.write_text(text, encoding="utf-8")
+                  print(f"Fixed foregroundStyle in {path.name}: {n1 + n2}")
+                  total += n1 + n2
+          print(f"Total foregroundStyle fixed: {total}")
+          PY
+
+      - name: Install XcodeGen
         script: |
           set -e
-          cd "$CM_BUILD_DIR"
-          if [ ! -f package.json ]; then
-            echo "no package.json, skip Capacitor sync"
-            exit 0
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
           fi
-          if [ ! -d ios ]; then
-            npx --yes --package @capacitor/cli@latest cap add ios
-          else
-            echo "ios folder already exists, skip add"
-          fi
-          npx --yes --package @capacitor/cli@latest cap sync ios
-      - name: Install pods
+
+      - name: Create app icon
         script: |
           set -e
-          cd "$CM_BUILD_DIR/ios/App"
-          pod install
+          cd "$CM_BUILD_DIR/ClearPocket"
+          mkdir -p Assets.xcassets/AppIcon.appiconset
+          cat > /tmp/clearpocket-icon.swift <<'SWIFT'
+          import AppKit
+          let bitmap = NSBitmapImageRep(
+              bitmapDataPlanes: nil,
+              pixelsWide: 1024,
+              pixelsHigh: 1024,
+              bitsPerSample: 8,
+              samplesPerPixel: 3,
+              hasAlpha: false,
+              isPlanar: false,
+              colorSpaceName: .deviceRGB,
+              bytesPerRow: 0,
+              bitsPerPixel: 0
+          )!
+          NSGraphicsContext.saveGraphicsState()
+          NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+          NSColor(
+              calibratedRed: 0.04,
+              green: 0.55,
+              blue: 0.53,
+              alpha: 1
+          ).setFill()
+          NSBezierPath(rect: NSRect(
+              x: 0, y: 0, width: 1024, height: 1024
+          )).fill()
+          NSColor.white.setStroke()
+          let pocket = NSBezierPath(
+              roundedRect: NSRect(
+                  x: 240, y: 240, width: 544, height: 544
+              ),
+              xRadius: 110,
+              yRadius: 110
+          )
+          pocket.lineWidth = 42
+          pocket.stroke()
+          let check = NSBezierPath()
+          check.move(to: NSPoint(x: 350, y: 510))
+          check.line(to: NSPoint(x: 465, y: 395))
+          check.line(to: NSPoint(x: 690, y: 635))
+          check.lineWidth = 54
+          check.lineCapStyle = .round
+          check.lineJoinStyle = .round
+          check.stroke()
+          NSGraphicsContext.restoreGraphicsState()
+          let png = bitmap.representation(using: .png, properties: [:])!
+          try png.write(to: URL(
+              fileURLWithPath: "Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+          ))
+          SWIFT
+          swift /tmp/clearpocket-icon.swift
+          ruby <<'RUBY'
+          require 'json'
+          require 'yaml'
+          catalog = 'Assets.xcassets'
+          File.write("#{catalog}/Contents.json", JSON.generate({
+            info: {author: 'xcode', version: 1}
+          }))
+          File.write("#{catalog}/AppIcon.appiconset/Contents.json",
+            JSON.generate({
+              images: [{
+                filename: 'AppIcon.png',
+                idiom: 'universal',
+                platform: 'ios',
+                size: '1024x1024'
+              }],
+              info: {author: 'xcode', version: 1}
+            })
+          )
+          project = YAML.load_file('project.yml')
+          target = project.fetch('targets').fetch('ClearPocket')
+          target['sources'] << 'Assets.xcassets' unless target['sources'].include?('Assets.xcassets')
+          target['settings'] ||= {}
+          target['settings']['base'] ||= {}
+          settings = target['settings']['base']
+          settings['ASSETCATALOG_COMPILER_APPICON_NAME'] = 'AppIcon'
+          settings['PRODUCT_BUNDLE_IDENTIFIER'] = 'com.grost9999.clearpocket'
+          settings['TARGETED_DEVICE_FAMILY'] = '1'
+          settings['MARKETING_VERSION'] = '1.0'
+          settings['CURRENT_PROJECT_VERSION'] =
+            (ENV.fetch('BUILD_NUMBER', '1').to_i + 100).to_s
+          File.write('project.yml', YAML.dump(project))
+          RUBY
+
+      - name: Generate Xcode project
+        script: |
+          set -e
+          cd "$CM_BUILD_DIR/ClearPocket"
+          xcodegen generate
+
       - name: Configure signing
         script: |
           set -e
-          cd "$CM_BUILD_DIR/ios/App"
+          cd "$CM_BUILD_DIR/ClearPocket"
           xcode-project use-profiles
+
       - name: Build signed IPA
         script: |
           set -e
-          cd "$CM_BUILD_DIR/ios/App"
+          cd "$CM_BUILD_DIR/ClearPocket"
           xcode-project build-ipa \
-            --project App.xcodeproj \
-            --scheme App
+            --project ClearPocket.xcodeproj \
+            --scheme ClearPocket
+
     artifacts:
-      - ios/App/build/ios/ipa/*.ipa
+      - ClearPocket/build/ios/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
+
     publishing:
       app_store_connect:
         auth: integration
