@@ -62,8 +62,8 @@ final class StorageOverviewModel: ObservableObject {
         }
         items = found.sorted { $0.bytes > $1.bytes }
         status = stopRequested
-            ? "已停止。已處理 \(found.count) 部影片，略過 \(skipped) 部。"
-            : "完成。已分析 \(found.count) 部影片，略過 \(skipped) 部（例如僅有 iCloud 原檔或讀取失敗）。"
+            ? "已停止。已處理 \(processed) 部影片，略過 \(skipped) 部。"
+            : "完成。已處理 \(processed) 部影片，略過 \(skipped) 部（例如僅有 iCloud 原檔或讀取失敗）。"
         if permission == .limited { status += " 目前只包含你授權的項目。" }
     }
 
