@@ -1,0 +1,37 @@
+name: iOS Simulator Build
+
+on:
+  push:
+    branches:
+      - clearpocket-2.0
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          xcodebuild -version
+          xcode-select -p
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        working-directory: ClearPocket
+        run: xcodegen generate
+
+      - name: Build for iOS Simulator
+        working-directory: ClearPocket
+        run: |
+          xcodebuild \
+            -project ClearPocket.xcodeproj \
+            -scheme ClearPocket \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            build
