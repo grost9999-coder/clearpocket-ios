@@ -163,27 +163,14 @@ struct StorageOverviewScreen: View {
             }
             if !model.items.isEmpty {
                 Section("依檔案大小排序 · 共 \(model.items.count) 部") {
-                    ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
-                        Button { model.toggle(item) } label: {
-                            HStack(spacing: 12) {
-                                Thumbnail(asset: item.asset)
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text("第 \(index + 1) 大影片").font(.headline).foregroundStyle(.primary)
-                                    Text(ByteCountFormatter.string(fromByteCount: item.bytes, countStyle: .file))
-                                        .font(.subheadline).foregroundStyle(.secondary)
-                                    if item.asset.isFavorite {
-                                        Label("喜好項目，已保護", systemImage: "heart.fill")
-                                            .font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }
-                                Spacer()
-                                Image(systemName: item.asset.isFavorite ? "heart.fill" :
-                                    (model.selected.contains(item.id) ? "checkmark.circle.fill" : "circle"))
-                                    .foregroundStyle(item.asset.isFavorite ? .secondary : .teal)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(model.busy || item.asset.isFavorite)
+                    ForEach(model.items.indices, id: \.self) { index in
+                        StorageVideoRow(
+                            number: index + 1,
+                            item: model.items[index],
+                            isSelected: model.selected.contains(model.items[index].id),
+                            onTap: { model.toggle(model.items[index]) }
+                        )
+                        .disabled(model.busy || model.items[index].asset.isFavorite)
                     }
                 }
                 Section {
@@ -199,5 +186,47 @@ struct StorageOverviewScreen: View {
         } message: {
             Text("將刪除 \(model.selected.count) 部影片，估算容量 \(ByteCountFormatter.string(fromByteCount: model.selectedBytes, countStyle: .file))。iCloud 照片可能同步刪除至其他裝置，項目可能先進入「最近刪除」。")
         }
+    }
+}
+
+
+private struct StorageVideoRow: View {
+    let number: Int
+    let item: VideoSizeItem
+    let isSelected: Bool
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 12) {
+                Thumbnail(asset: item.asset)
+                rowDescription
+                Spacer()
+                selectionIcon
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var rowDescription: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("第 \(number) 大影片")
+                .font(.headline)
+                .foregroundStyle(.primary)
+            Text(ByteCountFormatter.string(fromByteCount: item.bytes, countStyle: .file))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            if item.asset.isFavorite {
+                Label("喜好項目，已保護", systemImage: "heart.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var selectionIcon: some View {
+        let symbol = item.asset.isFavorite ? "heart.fill" : (isSelected ? "checkmark.circle.fill" : "circle")
+        return Image(systemName: symbol)
+            .foregroundStyle(item.asset.isFavorite ? .secondary : .teal)
     }
 }
