@@ -1,8 +1,8 @@
 workflows:
   ios-workflow:
-    name: iOS 保單健檢
-    max_build_duration: 60
-    instance_type: mac_mini_m1
+    name: iOS Build
+    instance_type: mac_mini_m2
+    max_build_duration: 30
     integrations:
       app_store_connect: Codemagic-ClearPocket
     environment:
@@ -11,32 +11,120 @@ workflows:
       cocoapods: default
       ios_signing:
         distribution_type: app_store
-        bundle_identifier: com.hanben.policycheckup
-    triggering:
-      events:
-        - push
-      branch_patterns:
-        - pattern: main
-          include: true
+        bundle_identifier: com.grost9999.clearpocket
     scripts:
       - name: Install dependencies
         script: |
-          npm install
-      - name: Add and sync iOS
+          set -e
+          cd "$CM_BUILD_DIR"
+          node -v
+          npm -v
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+      - name: 新增並同步 iOS
         script: |
-          npx cap add ios || true
-          npx cap sync ios
-      - name: Set up signing
+          set -e
+          cd "$CM_BUILD_DIR"
+          if [ ! -f package.json ]; then
+            echo "no package.json, skip Capacitor sync"
+            exit 0
+          fi
+          if [ ! -d ios ]; then
+            npx --yes --package @capacitor/cli@latest cap add ios
+          else
+            echo "ios folder already exists, skip add"
+          fi
+          npx --yes --package @capacitor/cli@latest cap sync ios
+      - name: Install pods
         script: |
+          set -e
+          cd "$CM_BUILD_DIR/ios/App"
+          pod install
+      - name: Configure signing
+        script: |
+          set -e
+          cd "$CM_BUILD_DIR/ios/App"
           xcode-project use-profiles
-      - name: Build ipa
+      - name: Build signed IPA
         script: |
+          set -e
+          cd "$CM_BUILD_DIR/ios/App"
           xcode-project build-ipa \
-            --workspace "ios/App/App.xcworkspace" \
-            --scheme "App"
+            --project App.xcodeproj \
+            --scheme App
     artifacts:
-      - build/ios/ipa/*.ipa
+      - ios/App/build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
     publishing:
       app_store_connect:
         auth: integration
-        submit_to_testflight: true
+        submit_to_testflight: false
+        submit_to_app_store: false
+
+  ios-build-check:
+    name: ClearPocket TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    integrations:
+      app_store_connect: Codemagic-ClearPocket
+    environment:
+      xcode: latest
+      node: 20
+      cocoapods: default
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.grost9999.clearpocket
+    scripts:
+      - name: Install dependencies
+        script: |
+          set -e
+          cd "$CM_BUILD_DIR"
+          node -v
+          npm -v
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+      - name: 新增並同步 iOS
+        script: |
+          set -e
+          cd "$CM_BUILD_DIR"
+          if [ ! -f package.json ]; then
+            echo "no package.json, skip Capacitor sync"
+            exit 0
+          fi
+          if [ ! -d ios ]; then
+            npx --yes --package @capacitor/cli@latest cap add ios
+          else
+            echo "ios folder already exists, skip add"
+          fi
+          npx --yes --package @capacitor/cli@latest cap sync ios
+      - name: Install pods
+        script: |
+          set -e
+          cd "$CM_BUILD_DIR/ios/App"
+          pod install
+      - name: Configure signing
+        script: |
+          set -e
+          cd "$CM_BUILD_DIR/ios/App"
+          xcode-project use-profiles
+      - name: Build signed IPA
+        script: |
+          set -e
+          cd "$CM_BUILD_DIR/ios/App"
+          xcode-project build-ipa \
+            --project App.xcodeproj \
+            --scheme App
+    artifacts:
+      - ios/App/build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
+        submit_to_app_store: false
