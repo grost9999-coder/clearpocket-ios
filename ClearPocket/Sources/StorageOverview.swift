@@ -47,6 +47,7 @@ final class StorageOverviewModel: ObservableObject {
 
         let result = PHAsset.fetchAssets(with: .video, options: nil)
         var found: [VideoSizeItem] = []
+        var processed = 0
         for index in 0..<result.count {
             if stopRequested { break }
             let asset = result.object(at: index)
@@ -57,6 +58,7 @@ final class StorageOverviewModel: ObservableObject {
             } catch {
                 skipped += 1
             }
+            processed += 1
         }
         items = found.sorted { $0.bytes > $1.bytes }
         status = stopRequested
