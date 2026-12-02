@@ -1,52 +1,42 @@
 workflows:
-  ios-build-check:
-    name: ClearPocket TestFlight
-    instance_type: mac_mini_m2
-    max_build_duration: 30
-
+  ios-workflow:
+    name: iOS 保單健檢
+    max_build_duration: 60
+    instance_type: mac_mini_m1
     integrations:
       app_store_connect: Codemagic-ClearPocket
-
     environment:
       xcode: latest
+      node: 20
+      cocoapods: default
       ios_signing:
         distribution_type: app_store
-        bundle_identifier: com.grost9999.clearpocket
-
+        bundle_identifier: com.hanben.policycheckup
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
     scripts:
-      - name: Patch Swift type-check timeout
+      - name: Install dependencies
         script: |
-          set -e
-          cd "$CM_BUILD_DIR/ClearPocket"
-          python3 <<'PY'
-          import pathlib
-          import re
-          root = pathlib.Path(".")
-          sources = root / "Sources"
-          print(sources)
-          row_path = sources / "LargestVideoRow.swift"
-          row_content = r"""import SwiftUI
-          import Foundation
-          struct LargestVideoRow: View {
-              let index: Int
-              let bytes: Int64
-              var body: some View {
-                  let rankText: String = "第 \(index + 1) 大影片"
-                  let sizeText: String = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-                  VStack(alignment: .leading, spacing: 5) {
-                      Text(rankText)
-                          .font(.headline)
-                          .foregroundStyle(.primary)
-                      Text(sizeText)
-                          .font(.subheadline)
-                          .foregroundStyle(.secondary)
-                  }
-              }
-          }
-          """
-          if not row_path.exists():
-              row_path.write_text(row_content, encoding="utf-8")
-              print("Created LargestVideoRow.swift")
-          else:
-              print("LargestVideoRow.swift already exists")
-          pattern
+          npm install
+      - name: Add and sync iOS
+        script: |
+          npx cap add ios || true
+          npx cap sync ios
+      - name: Set up signing
+        script: |
+          xcode-project use-profiles
+      - name: Build ipa
+        script: |
+          xcode-project build-ipa \
+            --workspace "ios/App/App.xcworkspace" \
+            --scheme "App"
+    artifacts:
+      - build/ios/ipa/*.ipa
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
